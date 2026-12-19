@@ -1,0 +1,130 @@
+// ================= VISUALIZATION: the drawing area (Qt) =================
+class Canvas : public QWidget {
+public:
+    vector<Frame> frames;
+    size_t shown = 0;
+
+    Canvas() { setMinimumSize(600, 350); }
+
+    void showFrame(size_t i) { shown = i; update(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), Qt::white);
+        if (frames.empty()) return;
+        const Frame& f = frames[shown];
+
+        QString title = QString("Step %1 of %2:  %3").arg(shown + 1).arg(frames.size())
+            .arg(QString::fromStdString(f.text));
+        p.setPen(Qt::black);
+        p.drawText(12, 20, title);
+        if (f.items.empty()) return;
+
+        const int W = width(), H = height(), TOP = 30;
+        double needW = f.width * 56 + 60, needH = f.depth * 70 + 80;
+        double scale = min(1.0, min(W / needW, (H - TOP - 10) / needH));
+        scale = max(scale, 0.15);
+        int radius = max(4, (int)(20 * scale));
+        double left = (W - f.width * 56 * scale) / 2;
+        auto px = [&](const Item& i) { return (int)(left + i.x * 56 * scale); };
+        auto py = [&](const Item& i) { return (int)(TOP + (45 + i.level * 70) * scale); };
+
+        QFont font = p.font();
+        font.setPixelSize(max(9, (int)(16 * scale)));
+        p.setFont(font);
+
+        p.setPen(QPen(Qt::black, 1));
+        for (const Item& i : f.items) {                       // tree edges
+            if (i.parent < 0) continue;
+            const Item& par = f.items[i.parent];
+            p.drawLine(px(i), py(i), px(par), py(par));
+        }
+        p.setPen(QPen(QColor(150, 150, 150), 1, Qt::DashLine)); // root list
+        for (size_t k = 1; k < f.labels.size(); k++) {
+            const Item& a = f.items[f.labels[k - 1].item];
+            const Item& b = f.items[f.labels[k].item];
+            p.drawLine(px(a) + radius, py(a), px(b) - radius, py(b));
+        }
+
+        p.setPen(Qt::black);
+        for (const Label& l : f.labels) {                     // B0, B1, ...
+            const Item& i = f.items[l.item];
+            QRect r(px(i) - 30, py(i) - radius - 24, 60, 18);
+            p.drawText(r, Qt::AlignCenter, "B" + QString::number(l.degree));
+        }
+        for (const Item& i : f.items) {                       // nodes
+            p.setPen(Qt::black);
+            p.setBrush(i.mark ? QColor(255, 200, 80) : QColor(214, 234, 248));
+            p.drawEllipse(QPoint(px(i), py(i)), radius, radius);
+            QRect r(px(i) - radius, py(i) - radius, 2 * radius, 2 * radius);
+            p.drawText(r, Qt::AlignCenter, QString::number(i.key));
+        }
+    }
+};
+
+
+// THE MAIN 
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+
+    heapData.onStep = [](const string& text, Node* roots, Node* a, Node* b) {
+        canvas->frames.push_back(capture(text, roots, a, b));
+        };
+
+    window = new QWidget;
+    window->setWindowTitle("Binomial Heap Visualizer");
+    window->resize(1060, 650);
+
+    canvas = new Canvas;
+    timer = new QTimer(window);
+    QObject::connect(timer, &QTimer::timeout, [] {
+        if (canvas->shown + 1 < canvas->frames.size()) canvas->showFrame(canvas->shown + 1);
+        else timer->stop();
+        });
+
+    editValue = new QLineEdit;
+    editValue->setPlaceholderText("e.g. 10, 3, 7");
+    editNew = new QLineEdit;
+    editNew->setMaximumWidth(100);
+
+    auto* inputRow = new QHBoxLayout;
+    inputRow->addWidget(new QLabel("Value:"));
+    inputRow->addWidget(editValue, 1);
+    inputRow->addWidget(new QLabel("New value:"));
+    inputRow->addWidget(editNew);
+
+    auto* buttonRow = new QHBoxLayout;
+    auto addButton = [&](const QString& name, function<void()> onClick) {
+        auto* b = new QPushButton(name);
+        QObject::connect(b, &QPushButton::clicked, onClick);
+        buttonRow->addWidget(b);
+        };
+    addButton("Insert", [] { runAction(ACT_INSERT); });
+    addButton("Delete", [] { runAction(ACT_DELETE); });
+    addButton("Decrease Key", [] { runAction(ACT_DECREASE); });
+    addButton("Extract Min", [] { runAction(ACT_EXTRACT); });
+    addButton("Find Min", [] { runAction(ACT_FIND_MIN); });
+    addButton("Find Max", [] { runAction(ACT_FIND_MAX); });
+    addButton("Merge", [] { runAction(ACT_MERGE); });
+    addButton("Random", [] { runAction(ACT_RANDOM); });
+    addButton("Clear", [] { runAction(ACT_CLEAR); });
+    addButton("< Back", [] { timer->stop(); if (canvas->shown > 0) canvas->showFrame(canvas->shown - 1); });
+    addButton("Next >", [] { timer->stop(); if (canvas->shown + 1 < canvas->frames.size()) canvas->showFrame(canvas->shown + 1); });
+
+    auto* layout = new QVBoxLayout(window);
+    layout->addLayout(inputRow);
+    layout->addLayout(buttonRow);
+    layout->addWidget(canvas, 1);
+
+    loadFromFile();
+    canvas->frames.clear();           // don't replay the steps of loading
+    addFrame(nodeCount > 0 ? "Loaded your saved data from heap_data.txt."
+        : "Type one or more numbers (e.g. 10, 3, 7) and press Insert.");
+    canvas->showFrame(0);
+
+    window->show();
+    return app.exec();
+}
